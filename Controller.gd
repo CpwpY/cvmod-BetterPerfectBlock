@@ -1,10 +1,14 @@
 extends Node
-## BetterPerfectBlock — 完美拦网增强（旧版金盾特效 + 技能键开窗）
+## BetterPerfectBlock 0.2.0 — 完美拦网增强（旧版金盾特效 + 技能键开窗；仅适配游戏 0.73.0）
 ##
-## 0.72.10 官方：完美拦网只在成功后才亮 PerfectLine（0.5s），窗口由 Jump 按下触发。
-## 本 mod 只改表现与输入路由，不改窗口时长/体力/判定/0.6s dig 锁/回球：
+## 0.73.0 官方：窗口仍为 0.25s、Jump 按下触发；成功后默认 Glow 开启时改为 defend.modulate=2.6
+## 再淡回白色（不再置 perfect_outline），且 _clear_perfect_outline() 会复位 modulate；dig 锁缩短为 0.15s；
+## Apocalypse AI 会主动开完美拦网；is_block 受后排 can_block_by_rule() 门控。
+## 本 mod 只改表现与输入路由，不改窗口时长/体力/判定/0.15s dig 锁/回球：
 ##  1) 旧版金盾（默认开）：官方完美拦网窗口活动期间提前亮起同一条金色 PerfectLine，
-##     窗口关闭（成功/失败/超时）即收起；成功/失败的官方金/灰闪光保留，官方成功后才亮的描边被抑制（还原旧版）。
+##     窗口关闭（成功/失败/超时）即收起；成功/失败的官方金/灰闪光保留。
+##     0.73：Glow 开启时成功由官方接管 defend.modulate（2.6→白），本 mod 绝不调用 _clear_perfect_outline 破坏 Glow；
+##     Glow 关闭时仍抑制官方“成功后保留 0.5s 的 PerfectLine”以还原旧版；不碰 0.15s dig 锁。
 ##  2) 技能键开窗（默认开）：合法空中防御拦网姿态时，技能键改为走正规 Jump 按下/抬起路径请求完美拦网；
 ##     非合法状态完全不拦截，角色技能照常。跳跃键默认不再开窗（官方 Jump 本身的窗口请求在信号回调里临时挡掉），
 ##     普通蓄力跳/松手起跳/原生自动上冲完全保留；可在设置里打开“跳跃键也可开窗”回退原版。
@@ -77,7 +81,7 @@ func reset() -> void:
 			if p.is_defend and not p.defend.on:
 				p.defend.on = true
 		if bool(d.get("ours", false)):
-			_clear_outline(p)
+			_release_ours(p, d)
 		for sig_name in ["jump_pressed", "on_perfect_block_window", "on_perfect_block_result"]:
 			if not p.has_signal(sig_name):
 				continue
@@ -183,11 +187,11 @@ func _ensure_settings_ui() -> void:
 	page.add_child(title)
 	_settings_nodes.append(title)
 
-	_cb_legacy = _make_check(page, "BPB_LegacyGoldenShield", "旧版金盾特效（完美拦网窗口期间亮金色描边）", _legacy_golden_shield, "开启：窗口一开就亮旧版金色描边，超时/失败/成功即收起；成功金/灰闪光仍由游戏官方播放。关闭：保持 0.72.10 官方（仅成功后亮描边）。")
+	_cb_legacy = _make_check(page, "BPB_LegacyGoldenShield", "旧版金盾特效（完美拦网窗口期间亮金色描边）", _legacy_golden_shield, "开启：窗口一开就亮旧版金色描边，超时/失败/成功即收起；成功/失败官方金灰闪光与0.73 Glow成功发光由游戏照常播放、不被本mod清除。关闭：保持0.73.0官方默认表现。")
 	_cb_legacy.toggled.connect(_on_ui_legacy)
 	_cb_skill = _make_check(page, "BPB_SkillTriggers", "技能键触发完美拦网（默认开）", _skill_triggers, "开启：只有空中+拦网姿态+朝向合法时，技能键改为请求完美拦网（不再释放角色技能）；其他时候仍正常释放角色技能。")
 	_cb_skill.toggled.connect(_on_ui_skill)
-	_cb_jump = _make_check(page, "BPB_AllowJump", "跳跃键也可开完美拦网（回退原版，默认关）", _allow_jump, "关闭（用户选定默认）：Jump 只负责普通跳跃/蓄力/松跳，不再开完美拦网窗口，只有技能键开窗。开启：恢复 0.72.10 原版，跳跃也可开窗。")
+	_cb_jump = _make_check(page, "BPB_AllowJump", "跳跃键也可开完美拦网（回退原版，默认关）", _allow_jump, "关闭（用户选定默认）：Jump 只负责普通跳跃/蓄力/松跳，不再开完美拦网窗口，只有技能键开窗（0.73后排规则仍由官方判定）。开启：恢复 0.73.0 原版，跳跃也可开窗。")
 	_cb_jump.toggled.connect(_on_ui_jump)
 	print(TAG, " settings UI mounted in 设置→操作")
 
@@ -334,9 +338,18 @@ func _clear_all_ours() -> void:
 			continue
 		var ref = d.get("ref", null)
 		var p = ref.get_ref() if ref != null else null
-		if p != null and is_instance_valid(p):
+		_release_ours(p, d)
+
+
+## Drop ownership of a window outline we set. Only call the official clear when PerfectLine is still ours
+## (perfect_outline == true). In 0.73 Glow mode the official success handler clears our flag and takes over
+## defend.modulate; clearing here would kill its Tween and reset modulate to white, destroying official Glow.
+func _release_ours(p, d: Dictionary) -> void:
+	if p != null and is_instance_valid(p):
+		var dn = p.get("defend")
+		if dn != null and is_instance_valid(dn) and bool(dn.perfect_outline):
 			_clear_outline(p)
-		d.ours = false
+	d["ours"] = false
 
 
 func _reconcile_player(p, d: Dictionary) -> void:
@@ -347,22 +360,22 @@ func _reconcile_player(p, d: Dictionary) -> void:
 		return
 	if _is_frozen_context():
 		if bool(d.ours):
-			_clear_outline(p)
-			d.ours = false
+			_release_ours(p, d)
 		return
 	var official := false
 	if p.has_method("is_in_perfect_block_window"):
 		official = bool(p.call("is_in_perfect_block_window"))
 	var optimistic := Time.get_ticks_msec() < int(d.get("opt_until", 0))
-	var state_ok := int(p.get("state")) == int(Player.State.Player)
+	var p_state := int(p.get("state"))
+	# 0.73: native Apocalypse AI can open an official window on the authority; allow its official window shield too.
+	var state_ok := p_state == int(Player.State.Player) or (official and p_state == int(Player.State.AI))
 	var want := state_ok and (official or optimistic)
 	if want:
 		if not bool(dn.perfect_outline):
 			dn.perfect_outline = true
 		d.ours = true
 	elif bool(d.ours):
-		_clear_outline(p)
-		d.ours = false
+		_release_ours(p, d)
 
 
 # ============================ perfect-block window visuals ============================
@@ -393,8 +406,9 @@ func _suppress_official_after_result(p) -> void:
 	var d = _tracked.get(int(p.get_instance_id()))
 	if d == null:
 		return
-	_clear_outline(p)
-	d.ours = false
+	# Only clear if official success left a PerfectLine outline (Glow off, or failure where our window line is still set).
+	# With 0.73 Glow on, perfect_outline is false and defend.modulate carries the official effect: keep it untouched.
+	_release_ours(p, d)
 
 
 func _on_result(_success: bool, p) -> void:
