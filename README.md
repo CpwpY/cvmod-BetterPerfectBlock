@@ -1,68 +1,88 @@
-# 完美拦网增强（BetterPerfectBlock）
+# 完美拦网增强（BetterPerfectBlock 0.2.0）
 
-把《赛博排球》0.72.10 的完美拦网改成更接近旧版的手感与反馈：**旧版金盾在窗口打开时就亮**，并且**默认只用技能键开窗**，跳跃键只负责普通跳跃。
+把《赛博排球》**0.73.0** 的完美拦网改成旧版窗口反馈，并默认用技能键开窗。
 
-作者：CPY；版本 0.1.0；适配游戏 **0.72.10**（依赖该版本的 `PerfectLine` / `on_perfect_block_window` / `on_perfect_block_result` / `can_open_perfect_block` 接口，旧版本不适用）。
-
----
-
-## 它解决什么
-
-### 1. 旧版金盾特效（默认开）
-
-旧版 0.72.5 的「金盾」并不是额外贴图或护盾模型，而是拦网手上同一条金色 `%PerfectLine`（宽 22、圆头、金色 `(1, 0.843, 0.247)`，与 `Defend/BackgroundLine/Line` 同场景）：**完美拦网窗口一打开就亮起，窗口关闭（超时/失败/成功）立即收起**。0.72.10 改成只有完美拦网成功后才亮 0.5 秒，窗口期间反而没有提示。
-
-本 mod 在 0.72.10 上恢复旧版的**显示时机**：
-
-- 官方完美拦网窗口活动期间，提前把同一条官方金色描边亮起来（不新造材质，不改变颜色/粗细/形状）。
-- 超时失败、取消、成功命中后，这条金线都立即收起——成功时只保留游戏官方的金色身体闪光/失败灰色闪光（与旧版衔接一致）。
-- 开着「旧版金盾」时，0.72.10 新增的“成功后才亮 0.5 秒描边”会被抑制，避免成功后又多亮一截；官方成功/失败闪光、冷却恢复、状态结算完全不动。
-- 关掉「旧版金盾特效」则完全回到 0.72.10 官方表现（只有成功后亮描边）。
-- **时长没有改回旧版 0.5 秒**：窗口仍是 0.72.10 官方的 **0.25 秒**，所以金盾只亮这 0.25 秒；失败扣 0.3 体力、0.6 秒防连垫锁、成功后回冷却等都按官方新规则。
-- 回放中本 mod 不接管描边（交给游戏和 BetterReplay 0.2.10 的生命周期清理）；暂停时主动收起金盾，恢复后若官方窗口仍在会继续亮到该窗口自然到期；退出/换人/卸载后不残留（详见“实测与限制”）。
-
-### 2. 技能键触发完美拦网（默认开；跳跃默认不再开窗）
-
-用户选定：**只用技能键开窗，跳跃不再开完美拦网；普通跳跃/蓄力跳/松跳/空中上冲全部保持原样。**
-
-- **什么时候技能键被接管？** 仅当你是当前本地真人玩家、正在对局、角色仍由你控制且未禁用，并且游戏的 `Player.can_open_perfect_block()` 为真：**在空中、已打开防御（拦网姿态 `defend.on`）、当前朝向满足 `is_block`（拦网手朝向可拦区域）**。这时按技能键（PC 默认 `R`，映射为 `Skill1`/`Skill-1`；手机/触屏的技能键，含多指触控的「技能」按钮，只要走正常技能输入）不会再释放角色技能，而是走官方输入路径触发完美拦网。
-- **具体怎么触发？** 复用 0.72.10 官方允许的入口：合成一次 **Jump 按下→抬起**，经 `Game._input → Player.input → Player._request_perfect_block()`。主机/离线由官方 `_arm_perfect_block_window()` 开窗；客机由官方置 `should_sync_perfect_block_request` 并 `sync_now()` 发 `perfectBlockRequest` 给主机，主机用自己权威端的姿态校验并开窗。**没有直接调用私有开窗/同步接口，也没有绕过 0.25 秒窗口、失败扣 0.3 体力、成功后恢复冷却或 0.6 秒 dig 锁。**
-- **其他时候技能键照常：** 地面、没开防御、空中但朝向不满足拦网、已被禁用或正在回放/暂停等非合法时机，技能键完全不拦截，角色技能原样执行。例如 **BetterSkinGetter 的 Getter** 在可拦网合法时机按 R 会开窗而不会加分/进冷却；在其他时机按 R 仍会正常把己方分数加到目标分并进入技能冷却。已实测。
-- **跳跃键默认只做普通跳跃：** 0.72.10 原本在 `Jump` 按下时顺手调用 `_request_perfect_block()`。默认（设置里的“跳跃键也可开完美拦网”关闭）本 mod 在 `jump_pressed(true)` 信号回调里临时把 `defend.on` 置假，使紧接着的那一次开窗请求被官方 `can_open_perfect_block()` 自然拒绝，并在本帧延迟调用恢复 `defend.on`。**没有禁用 Jump 动作、没有改键位映射、没有截断普通跳跃/蓄力/松跳**；普通蓄力跳条、地面起跳、空中松开不跳、原生 `AutoUpDashOnJumpRelease` 自动上冲都照旧。若在设置里打开“跳跃键也可开完美拦网”，则恢复 0.72.10 官方行为（Jump 也可开窗）。
-- 技能键触发成功/失败仍由官方 `on_perfect_block_result` 广播金/灰闪光；金盾表现受「旧版金盾特效」开关控制。
+作者：CPY。版本 **0.2.0**。**只适配游戏 0.73.0（不做 0.72.x 旧版兼容）**；已用恢复的 0.73.0 源码在官方 Godot 4.6 实际 headless 运行验证核心逻辑（见文末），**Android 0.73.0 APK 实体真机/触屏仍待测**（本机 Steam 仍 0.72.10）。
 
 ---
 
-## 设置（游戏内：设置 → 操作 → 最下方“完美拦网增强（BetterPerfectBlock）”）
+## 0.2.0 相对 0.1.0 改了什么（0.73.0 适配）
 
-| 选项 | 默认 | 说明 |
+1. **保护 0.73 官方 Glow 成功效果**：0.73 默认开启 Glow 时，完美拦网成功后不再置 `defend.perfect_outline` / 显示 `PerfectLine`，而是由官方 `_show_perfect_outline()` 把 `defend.modulate` 设为 `2.6`、0.5s 后 0.25s 淡回白色；并且 0.73 的 `_clear_perfect_outline()` 会把 `defend.modulate` 复位为白色。
+   - 0.2.0 修正了描边归属：窗口期间本 mod 只持有自己设置的 `defend.perfect_outline=true`；窗口结束/成功/失败时，只有在 `perfect_outline` 仍为真时才调用官方清理复位。
+   - 默认 Glow 成功后，官方已清掉窗口描边并接管 `defend.modulate`；本 mod 只放弃自己的所有权，**不再调用会杀 Tween、把 modulate 清白的清理**，因此官方 2.6 发光与 0.5s→淡出0.25s完整保留。
+   - 官方失败灰闪、成功金闪、成功慢动作/冷却恢复/体力等不变。
+2. **Apocalypse AI 完美拦网窗口可见**：0.73 炼狱 AI 会通过官方 `request_perfect_block_ai()` 在权威端真正开窗；本 mod 追踪 `state=AI` 的官方窗口（0.1.0 只允许 Player 状态，会误清除 AI 窗口描边）。窗口期间给 AI 同样亮金色 `PerfectLine`，到期/成功/失败由官方 Glow/灰闪接管或清除。
+3. **0.15s 垫球锁**：0.73 `PERFECT_BLOCK_DIG_LOCK_TIME` 0.6s→**0.15s**。本 mod 不读写/覆盖该常量或锁计时，完全沿用官方 0.15s；只改变窗口期金色描边与技能键路由。
+4. **0.73 后排规则/新 `is_block` 语义**：`is_block` 现在先受 `can_block_by_rule()` 门控（后排球员为 false，即使 `is_block_pose=true`）；`can_open_perfect_block()` 仍由官方 `state/is_on_floor/is_defend/defend.on/refresh_rotation/is_block` 判定。本 mod 只用官方 `can_open_perfect_block()`，**没有绕过后排规则/直接改 `is_block`/直接 arm**。后排球员不满足官方合法姿态时：技能键照常放原角色技能、Jump 不开窗，和游戏规则一致；合法前排/默认无后排限制时功能照旧。
+5. 版本/文档：0.2.0，只声明 0.73.0；旧 0.1.0（0.72.10）备份保留。**未加入此前中止的联机他人窗口同步**。
+
+> 0.1.0 的旧版金盾本体、技能键开窗、默认 Jump 不开窗的功能设计全部保留；Glow 关闭时官方仍走成功的 `PerfectLine` 0.5s 新表现，本 mod 旧版金盾开启时仍会按旧习惯在成功时收掉这条“成功后才有”的线（保留官方身体金/灰闪光），这是 0.1.0 既有旧观感；默认 Glow 开启时不会清除任何官方发光。
+
+---
+
+## 功能
+
+### 旧版金盾特效（默认开）
+
+- 官方完美拦网窗口活动期间，提前点亮同一条官方金色 `%PerfectLine`（0.72.5 旧版“金盾”就是这条线；0.73 场景未废除该节点，仍由 `defend.perfect_outline` 控制，非 Glow 模式仍使用）。
+- 窗口结束（成功/失败/超时/取消）本 mod 的窗口描边即收起；暂停、退出/换人/卸载无残留。
+- 默认 Glow 模式：成功后官方 `defend.modulate=2.6` 及淡出效果完整保留（见上）。
+- 关闭本开关：不点亮窗口金线、不管理描边，完全按 0.73 官方（默认仅成功后 Glow；Glow 关闭则官方成功后 PerfectLine 0.5s）。
+- 仍**不改窗口时长 0.25s**，不改失败扣 0.3 体力，不改 0.15s dig 锁，不改判定/回球。
+
+### 技能键触发完美拦网（默认开；Jump 默认不再开窗）
+
+- 合法条件仍完全是官方 `Player.can_open_perfect_block()`：本地受控 Player、空中、防御开着、朝向满足（0.73 中 `is_block` 还包含后排可拦网规则）。技能键（PC 默认 R；触屏/多指技能按钮）在合法时经角色 `ActionNode.skill()` 预拦截钩子被消费，合成一次 Jump 按下/抬起走官方 `Game._input → Player.input → _request_perfect_block()`，主机正式 arm / 客机发正规 `perfectBlockRequest`；**没有直接调用 `_arm_perfect_block_window()` 或 `request_perfect_block_ai()`**。
+- 不在合法条件（含后排规则不允许拦网）时自动放行原角色技能；已开窗时再按技能键不会重复开窗/放技能。
+- **Jump 默认只负责普通跳跃**：在 `jump_pressed(true)` 回调里临时压住 `defend.on` 让紧随的官方 `_request` 自检拒绝，并 deferred 恢复；普通蓄力/松跳/原地跳/空中跳和原生自动上冲不变。设置里打开“跳跃键也可开完美拦网”则恢复 0.73 官方 Jump 开窗（同样受后排规则/官方窗口约束）。
+- 触控联动：与 **BetterControls 1.2.0** 配合；BC 的 12 个引导脚本 `skill()` 先询问 `perfect_block_skill_prehook` 组，合法时 BPB 接管，不合法返回原角色技能。
+
+### 设置（设置 → 操作 → 底部“完美拦网增强（BetterPerfectBlock）”）
+
+| 开关 | 默认 | 说明 |
 |---|---|---|
-| **旧版金盾特效（完美拦网窗口期间亮金色描边）** | **开** | 窗口期亮旧版官方同一金色描边，成功/失败/超时即收起；关闭＝0.72.10 官方仅成功后亮。 |
-| **技能键触发完美拦网（默认开）** | **开** | 合法可拦网时机把技能键改为开窗；关闭后技能键永远正常放技能。 |
-| **跳跃键也可开完美拦网（回退原版，默认关）** | **关** | 关闭（用户选定默认）：Jump 只负责普通跳跃，不开完美拦网；开启：Jump 也可开窗（原版 0.72.10）。 |
+| 旧版金盾特效（完美拦网窗口期间亮金色描边） | 开 | 窗口期亮旧版金线，关闭即收；保留官方 Glow/金灰闪光。关闭＝0.73官方表现。 |
+| 技能键触发完美拦网 | 开 | 合法拦网姿态时技能键开窗，否则正常技能。 |
+| 跳跃键也可开完美拦网（回退原版） | 关 | 关：Jump只跳不开窗（用户选定默认）；开：Jump也可按官方规则开窗。 |
 
-- 三项都可即时开关，设置保存到 `user://BetterPerfectBlock.json`；包内 `config.json` 的同名字段只是初始默认。删除该用户设置文件可恢复默认。
-- 三项互不绑死：可只要金盾但技能仍正常；也可关闭金盾、保留技能开窗；也可开启 Jump 回退同时技能仍可开窗。
+三项即改即存 `user://BetterPerfectBlock.json`；包内 config 是默认值。删除该用户文件恢复默认。0.1.0 旧用户配置的三项仍沿用。
 
-## 联机/观战可见范围（0.72.10 官方不同步“窗口”）
+### 可见范围（0.73.0 未做联机他人窗口同步）
 
-0.72.10 删除了旧版 `should_sync_perfect_window` 等字段，客户端不会收到别人的窗口状态。本 mod 在 mod 自身能观察到的范围恢复旧观感：
+- 本地玩家：自己窗口金线（主机/离线官方窗口；客机合法输入时本地乐观旧金盾约0.25s，结果/到期清）。
+- 主机权威端若能看到某玩家官方窗口：同一进程官方信号亮该角色。**但注意 0.73 托管房权威主机是服务器 AgentHost，不能加载本 mod；普通玩家客户端只权威模拟自己的操作，不会收到别人的窗口事件**。因此“其他玩家窗口金盾”在托管房/一般联机对端不会显示，只有官方成功/失败反馈；用户已决定暂不做窗口同步。LAN自建房开房玩家为权威端时，主机只可直接看到自己官方窗口；不承诺远端敌方窗口显示。
+- Apocalypse AI：在离线/本地权威进程中 AI 官方开窗 visible；联机若 AI 由不能装 mod 的托管服务器模拟，客户端同样看不到其窗口事件，只能看到官方反馈。
+- 回放中不接管描边（交给游戏/BR），不伪造窗口。
 
-- **自己（本地真人）**：离线/主机/客机都有。主机与离线由官方窗口信号/状态驱动；客机在合法技能键发出请求时，本地按官方的 0.25 秒窗口时长**乐观显示**金盾（旧版客机也是输入即亮），收到主机成功/失败结果或满 0.25 秒即收；这段时间官方权威窗口在主机侧，命中判定/体力以主机为准。
-- **主机/离线看到的其他玩家**：任何在主机权威端被官方 `_arm_perfect_block_window()` 开窗的玩家（例如客机发来合法请求的远端角色）会按其 `on_perfect_block_window` 在该角色身上显示金盾。**其他非主机客机/观战端看不到“队友/别人的窗口金盾”**，除非以后另做 RPC 广播；他仍能看到自己的金盾/官方成功反馈。
-- 官方 `perfectBlockRequest` 仍是唯一联机请求；官方 `perfectBlock` 结果仍会广播给相应玩家。本 mod 不引入新的网络规则或延迟补偿。
+---
 
-## 兼容性与限制
+## 0.73.0 静态核对依据
 
-- 需要 **0.72.10**；与 **BetterControls 1.1.6+** 联动最佳：BetterControls 的技能按钮直接发 `Skill` 动作，1.1.6 在其共用的 12 个角色引导脚本 `skill()` 中提供通用预拦截钩子，本 mod 借它在合法时机把技能键转成完美拦网。若同时装的是旧 BetterControls ≤1.1.5，它自带的引导脚本可能先被加载而绕过该钩子，此时技能键可能仍走原始技能；请更新 BetterControls 到 1.1.6+，或只用默认触控/键鼠（仍需本 mod 自己的引导脚本生效）。
-- 本 mod 自带 12 个基础角色 + `PlayerName` 的引导脚本（技能预拦截 + 共用控制器引导），可与 BetterControls 的同类引导脚本互相叠加；还带有一个 Getter 包装脚本（当 BetterSkinGetter 按标准文件夹 `BetterSkinGetter` 安装时，在其 Getter 技能前套同一钩子）。未提供包装的其他第三方自定义角色仍受 PC 键盘/手柄 `_input` 层拦截保护；其纯触屏自定义技能按钮可能不会被接管（会照常放原技能），遇到请反馈角色名。
-- **实际测试环境**：Steam 0.72.10 Windows headless + D 盘隔离 appdata（实际 `game.exe`、Godot 4.6），未改用户已装/正常存档。离线 PvE 单实例与真实双进程 LAN（回环 127.0.0.1 房间）均验证。**没有 Android 实体触屏真机**；触屏路径以真实触控/多指 mod 同款 `Skill` 动作分发（`Game._input(InputEventAction)`）及 BetterControls 按钮代码路径实测，实体手机手感/屏幕观感与听感仍需真机确认。
-- 旧版 0.72.5 的 0.5 秒窗口/竖向冲刺触发属于旧版规则，本 mod 不恢复；只恢复“窗口期间亮官方金色描边”的旧样子并改用技能键触发。金盾节点/颜色/宽高与旧版 byte 级相同（`defend.tscn` 旧新 SHA-256 相同），无缺失材质。
+对照恢复源码 `D:/dsh-data/apk-lift/cybervolley0730` 与基线 `cybervolley07210`：
 
-## 实测摘要（0.72.10，Steam 实际 exe）
+- `Unit/Player/player.gd:1156-1164` `_arm_perfect_block_window` 仍 `_clear_perfect_outline(); perfect_block_window=0.25; emit on_perfect_block_window(true)`；`:1119-1135 can_open_perfect_block_ai/request_perfect_block_ai`（state AI、Apocalypse、host handler、姿态×规则）→ 可发官方窗口信号。
+- `player.gd:1190-1210 _show_perfect_outline`：Glow开（默认）设 `defend.modulate=2.6`、Tween interval0.5→property modulate白0.25并返回，不置 perfect_outline；Glow关才置 perfect_outline=true+Tween0.5。`_clear_perfect_outline` `:1167-1174` 同时复位 modulate 白。`play_perfect_block_feedback` `:1350-1375` 顺序未变：emit result →(success)_show → body金/灰flash。
+- `player.gd:1042-1055 can_open_perfect_block/_can_open` 仍由 state/is_on_floor/defend/refresh_rotation/is_block；`player_state.gd:838-853` `can_block_by_rule`/`is_block_pose_getter`/`is_block_getter` 新的门控。BPB 只调用官方 can_open，所以自然遵守。
+- `ball.gd:45` dig锁常量 **0.15s**；BPB不引用。
+- `player.gd:703-733 atk_rpc/atk` 后排检查不影响 BPB 的开窗路径；BPB 不改 atk_rpc、伤害、冷却。
 
-详见 `D:/dsh-data/bot-workspace/mod_projects/betterperfectblock.md`。要点：实际运行时 `Controller.gd` / 12 角色引导 / Getter 包装均被真实加载；默认配置 `legacy_golden_shield=true, skill_triggers_perfect_block=true, allow_jump_perfect_block=false`。核心单实例探针 50 PASS/0 FAIL：金盾窗口期亮、成功/失败/超时/取消即灭且官方金/灰闪光保留；默认 Jump 地面/空中/原生自动上冲正常且不开窗；技能键与真实 PC R 键合法开窗、原技能不触发；非合法时机技能正常执行（含 Getter R）；设置三项即时生效与持久化。真实双进程 LAN：主机自己技能开窗+金盾亮灭；客机合法技能发出 `perfectBlockRequest`，主机收到、客机目标权威副本亮金盾并到期清除；客机默认 Jump 不发请求不开窗；联机不误伤原技能。回放/暂停：BetterReplay 0.2.10 下回放中不抢描边、暂停清除、恢复播放不残留；实时暂停清盾恢复按剩余窗口/到期清；退出重开/换人/卸载重置无残留。
+## 验证状态（如实）
 
-## 版权
+- **已完成——0.73.0 恢复项目实际运行**：把 0.2.0 与 BetterControls 1.2.0 装入 D 盘隔离 `user://mods`，用官方 Godot 4.6-stable（headless，D 隔离 userdir）运行恢复的 `cybervolley0730` 项目，`runs` 日志 `_mod_legacy_07210/bpb0730_probe.log`。输出 `runtime_version=0.73.0`、`glow_default=true`、`lock_const=0.15`、`wall_const=0.25`；BPB Controller `applied=true`，BC Controller 与 BC ActionNode stub 真实加载；无 SCRIPT/Parse/Invalid 错误。探针结果：
+  - 默认 Jump 在合法空中防御姿态：`win=false,outline=false,jump_press=true,bar=true,defend_on=true`（默认 Jump 只跳不开窗，仍蓄力）。
+  - 默认 Glow/Legacy开：技能键打开官方窗（win=true，余约0.217s，outline/line visible true，modulate白1.0）；官方 `try_perfect_block(true,敌方)` 接受后立即 `ball.perfect_block_dig_lock=0.15`；`complete_perfect_block_success()` 后2帧与再8帧均 `outline_flag=false,line_vis=false,defend.modulate=(2.6,2.6,2.6,1.0)` 且官方 `_perfect_outline_tween` 仍valid/running，身体金闪正常；随后观察到中间淡出值并最终回 `(1.0,1.0,1.0,1.0),outline_flag=false`（约34帧后结算，含慢动作影响）。**Glow 未被 BPB 清掉**。
+  - Glow关闭：窗口期旧金线亮 outline/visible true；成功后1帧 BPB 已抑制官方成功后 PerfectLine（outline/line false，modulate白），5帧身体金闪仍保留（旧版观感分支）。
+  - 0.73 Apocalypse AI：`state=AI(0),difficult=Apocalypse(5),can_open_perfect_block_ai()=true`；调用官方 `request_perfect_block_ai()` 后 `win=true`，BPB 画面 `outline=true,line_vis=true,defend.modulate=1.0` 持续显示（不再被 state_ok 误清）；官方 AI `try_perfect_block` 成功后 `outline=false,line=false,modulate=(2.6,2.6,2.6,1.0)`、官方金闪保留。**AI窗口金盾+Glow均正常**。
+  - 0.73官方后排拦截状态实测：置 `_back_row_jump_front_zone=1` 后 `p.is_back_row_attack_blocked()==true`；BetterControls 1.2.0 右滑扣球被守护（无动画），清除该状态后同一滑动正常起手（见BC1.2.0档案）。后排规则完整对局/移动/多指布局未逐一实测。
+- **没有做/仍待测**：没有 Android 0.73.0 APK 实体真机、触屏布局、实际移动端渲染/听感；没有 Steam 0.73 运行时（本机仍0.72.10）；恢复项目不等同官方Android客户端。旧0.1.0在Steam0.72.10上的50项实测是旧版历史，不代表0.73。若真机发现差异以真机日志再修。
 
-本 mod 为个人制作的免费游戏内 mod，仅供《赛博排球》游戏内使用，请勿商用或二次售卖。作者：CPY。
+## 兼容与限制
+
+- **只支持0.73.0**；不承诺0.72.10（旧0.1.0包仍留档/旧版本可回退）。需要 Android 0.73.0 实际客户端；PC Steam 等更新到0.73.0后再用。
+- 官方后排规则/Glow/0.15锁/AI完美拦网均不绕过、不修改；设置无新增同步项。不联机同步他人窗口。
+- 旧0.1.0的0.72.10实测见 `archive`；包内 `CHANGELOG.md` 列出版本历史。
+
+## 实测历史（0.1.0 / 0.72.10；仅作旧版记录，不代表0.73已实跑）
+
+0.1.0曾在Steam 0.72.10 Windows headless通过：核心50、Getter13、回放/暂停10、生命周期15、真实LAN主客机窗口亮灭；该包已备份为 `_archive/BetterPerfectBlock_0.1.0_pre_0.73.0_20261223`。0.2.0的0.73适配为源码级，待真机验证。
